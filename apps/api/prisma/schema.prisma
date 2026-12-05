@@ -43,22 +43,23 @@ enum AssignmentStatus {
 }
 
 model User {
-  id                   String    @id @default(uuid()) @db.Uuid
-  email                String    @unique
-  name                 String
-  passwordHash         String
-  disabledAt           DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  id                 String    @id @default(uuid()) @db.Uuid
+  email              String    @unique
+  name               String
+  passwordHash       String
+  disabledAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  memberships          Membership[]
-  sentInvitations      Invitation[]  @relation("InvitationSender")
-  createdForms         Form[]        @relation("FormCreator")
-  createdVersions      FormVersion[] @relation("VersionCreator")
-  assignedWork         Assignment[]  @relation("Assignee")
-  createdAssignments   Assignment[]  @relation("AssignmentCreator")
-  submissions          Submission[]
-  auditLogs            AuditLog[]
+  memberships        Membership[]
+  sentInvitations    Invitation[]  @relation("InvitationSender")
+  createdForms       Form[]        @relation("FormCreator")
+  createdVersions    FormVersion[] @relation("VersionCreator")
+  assignedWork       Assignment[]  @relation("Assignee")
+  createdAssignments Assignment[]  @relation("AssignmentCreator")
+  submissions        Submission[]
+  auditLogs          AuditLog[]
+  sessions           Session[]
 }
 
 model Organisation {
@@ -78,18 +79,19 @@ model Organisation {
 
 model Membership {
   id             String           @id @default(uuid()) @db.Uuid
-  organisationId String           @db.Uuid
   userId         String           @db.Uuid
+  organisationId String           @db.Uuid
   role           MembershipRole   @default(ENUMERATOR)
   status         MembershipStatus @default(ACTIVE)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
-  @@unique([organisationId, userId])
-  @@index([userId, status])
+  @@unique([userId, organisationId])
+  @@index([organisationId, role])
+  @@index([organisationId, status])
 }
 
 model Invitation {
@@ -97,17 +99,19 @@ model Invitation {
   organisationId String           @db.Uuid
   email          String
   role           MembershipRole
-  tokenHash      String           @unique
   status         InvitationStatus @default(PENDING)
-  invitedById    String           @db.Uuid
+  tokenHash      String           @unique
   expiresAt      DateTime
   acceptedAt     DateTime?
+  revokedAt      DateTime?
+  senderId       String           @db.Uuid
   createdAt      DateTime         @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  invitedBy    User         @relation("InvitationSender", fields: [invitedById], references: [id])
+  sender       User         @relation("InvitationSender", fields: [senderId], references: [id])
 
   @@index([organisationId, email])
+  @@index([expiresAt])
 }
 
 model Form {
@@ -126,7 +130,6 @@ model Form {
   assignments  Assignment[]
   submissions  Submission[]
 
-  @@unique([id, organisationId])
   @@index([organisationId, status])
 }
 
@@ -139,74 +142,83 @@ model FormVersion {
   createdById String   @db.Uuid
   createdAt   DateTime @default(now())
 
-  form        Form       @relation(fields: [formId], references: [id], onDelete: Cascade)
-  createdBy   User       @relation("VersionCreator", fields: [createdById], references: [id])
-  assignments Assignment[]
-  submissions Submission[]
+  form      Form @relation(fields: [formId], references: [id], onDelete: Cascade)
+  createdBy User @relation("VersionCreator", fields: [createdById], references: [id])
 
   @@unique([formId, version])
-  @@unique([id, formId])
+  @@index([formId, publishedAt])
 }
 
 model Assignment {
   id             String           @id @default(uuid()) @db.Uuid
   organisationId String           @db.Uuid
   formId         String           @db.Uuid
-  formVersionId  String           @db.Uuid
   assigneeId     String           @db.Uuid
-  assignedById   String           @db.Uuid
+  createdById    String           @db.Uuid
   status         AssignmentStatus @default(ASSIGNED)
   dueAt          DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  form         Form         @relation(fields: [formId, organisationId], references: [id, organisationId])
-  formVersion  FormVersion  @relation(fields: [formVersionId, formId], references: [id, formId])
+  form         Form         @relation(fields: [formId], references: [id], onDelete: Cascade)
   assignee     User         @relation("Assignee", fields: [assigneeId], references: [id])
-  assignedBy   User         @relation("AssignmentCreator", fields: [assignedById], references: [id])
-  submissions  Submission[]
+  createdBy    User         @relation("AssignmentCreator", fields: [createdById], references: [id])
 
-  @@unique([id, organisationId, formId, formVersionId])
-  @@index([organisationId, assigneeId, status])
+  @@index([organisationId, status])
+  @@index([assigneeId, status])
+  @@index([formId])
 }
 
 model Submission {
-  id               String   @id @default(uuid()) @db.Uuid
-  organisationId   String   @db.Uuid
-  formId           String   @db.Uuid
-  formVersionId    String   @db.Uuid
-  assignmentId     String?  @db.Uuid
-  submittedById    String   @db.Uuid
-  payload          Json
-  clientCreatedAt  DateTime
-  serverReceivedAt DateTime @default(now())
-  idempotencyKey   String
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @db.Uuid
+  formId         String   @db.Uuid
+  createdById    String   @db.Uuid
+  data           Json
+  submittedAt    DateTime @default(now())
+  syncedAt       DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  form         Form         @relation(fields: [formId, organisationId], references: [id, organisationId])
-  formVersion  FormVersion  @relation(fields: [formVersionId, formId], references: [id, formId])
-  submittedBy  User         @relation(fields: [submittedById], references: [id])
+  form         Form         @relation(fields: [formId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation(fields: [createdById], references: [id])
 
-  assignment Assignment? @relation(fields: [assignmentId, organisationId, formId, formVersionId], references: [id, organisationId, formId, formVersionId])
-  @@unique([organisationId, idempotencyKey])
-  @@index([organisationId, formId, serverReceivedAt])
-  @@index([submittedById, serverReceivedAt])
+  @@index([organisationId, submittedAt])
+  @@index([formId, submittedAt])
+  @@index([createdById, submittedAt])
 }
 
 model AuditLog {
   id             String   @id @default(uuid()) @db.Uuid
   organisationId String   @db.Uuid
-  actorUserId    String?  @db.Uuid
+  userId         String   @db.Uuid
   action         String
-  entityType     String
-  entityId       String?
+  resourceType   String
+  resourceId     String?
   metadata       Json?
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  user         User         @relation(fields: [userId], references: [id])
 
   @@index([organisationId, createdAt])
-  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
 }

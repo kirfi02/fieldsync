@@ -22,10 +22,20 @@
     "test": "npm run test --workspaces --if-present"
   },
   "devDependencies": {
+    "effect": "3.22.1",
     "prettier": "^3.10.2"
   },
   "dependencies": {
     "@neon/config": "^1.14.17",
     "@neon/env": "^2.1.20"
+  },
+  "allowScripts": {
+    "argon2@0.45.2": true,
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
+  },
+  "overrides": {
+    "effect": "3.22.1"
   }
 }

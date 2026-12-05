@@ -9,22 +9,29 @@ dotenv.config({
   path: fileURLToPath(new URL("../../../.env.local", import.meta.url)),
 });
 
-// Load Prisma only after environment variables are available.
+// Load modules that depend on environment variables
+// only after dotenv has loaded .env.local.
 const { prisma } = await import("./lib/prisma.js");
+const { default: authRoutes } = await import("./routes/auth.js");
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 4000);
+const WEB_ORIGIN =
+  process.env.WEB_ORIGIN ?? "http://localhost:5173";
 
 app.use(helmet());
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: WEB_ORIGIN,
     credentials: true,
   }),
 );
 
 app.use(express.json({ limit: "1mb" }));
+
+// Authentication routes
+app.use("/api/auth", authRoutes);
 
 // API health check
 app.get("/api/health", (_req, res) => {
