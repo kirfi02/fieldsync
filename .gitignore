@@ -7,6 +7,9 @@ node_modules/
 .env.*
 !.env.example
 
+# Generated Prisma Client
+apps/api/src/generated/
+
 # Build outputs
 dist/
 build/
@@ -34,3 +37,6 @@ Desktop.ini
 # Temporary files
 *.tmp
 *.bak
+
+# Neon local configuration
+.neon
