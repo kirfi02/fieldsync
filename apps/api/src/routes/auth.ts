@@ -10,7 +10,9 @@ import {
 
 import { prisma } from "../lib/prisma.js";
 import {
+  generateSessionToken,
   hashPassword,
+  hashSessionToken,
   verifyPassword,
 } from "../lib/security.js";
 import {
@@ -25,6 +27,8 @@ import {
 import { requireAuth } from "../middleware/require-auth.js";
 
 const router = Router();
+
+const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -78,6 +82,12 @@ router.post("/register", authLimiter, async (req, res) => {
     const passwordHash = await hashPassword(password);
     const slug = createOrganisationSlug(organisationName);
 
+    // Generate the raw token before the transaction.
+    // Only its hash will be stored in PostgreSQL.
+    const sessionToken = generateSessionToken();
+    const tokenHash = hashSessionToken(sessionToken);
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
+
     const account = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -108,14 +118,24 @@ router.post("/register", authLimiter, async (req, res) => {
         },
       });
 
-      return { user, organisation };
+      await tx.session.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      });
+
+            return { user, organisation };
+    }, {
+      maxWait: 10000,
+      timeout: 15000,
     });
 
-    const session = await createSession(account.user.id);
-
+    // Set the browser cookie only after the transaction succeeds.
     res.setHeader(
       "Set-Cookie",
-      createSessionCookie(session.token, session.expiresAt),
+      createSessionCookie(sessionToken, expiresAt),
     );
 
     res.status(201).json({

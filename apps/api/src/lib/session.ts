@@ -82,17 +82,23 @@ export async function validateSession(
     now.getTime() - session.lastUsedAt.getTime() >=
       ACTIVITY_UPDATE_INTERVAL_MS;
 
-  if (shouldUpdateActivity) {
-    await prisma.session.updateMany({
-      where: {
-        id: session.id,
-        revokedAt: null,
-        expiresAt: { gt: now },
-      },
-      data: {
-        lastUsedAt: now,
-      },
-    });
+  // Recheck the session atomically to prevent accepting
+  // a session revoked or expired after the initial lookup.
+  const activeSession = await prisma.session.updateMany({
+    where: {
+      id: session.id,
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    data: {
+      lastUsedAt: shouldUpdateActivity
+        ? new Date()
+        : session.lastUsedAt,
+    },
+  });
+
+  if (activeSession.count !== 1) {
+    return null;
   }
 
   return {
