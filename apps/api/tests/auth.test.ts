@@ -14,6 +14,8 @@ const testPassword = "FieldSync-Test-Password-2026!";
 const testName = "FieldSync Integration Tester";
 const testOrganisation = "FieldSync Test Organisation";
 
+let sessionCookie: string | undefined;
+
 afterAll(async () => {
   await cleanupTestAccount(testEmail);
 });
@@ -108,7 +110,6 @@ describe("Authentication API", () => {
       expect(user!.sessions).toHaveLength(1);
       expect(user!.sessions[0].revokedAt).toBeNull();
 
-      // Verify the stored hash corresponds to the browser session token.
       expect(user!.sessions[0].tokenHash).toBe(
         hashSessionToken(sessionToken),
       );
@@ -139,6 +140,74 @@ describe("Authentication API", () => {
         "Invalid login details",
       );
     });
+
+    it("rejects an incorrect password", async () => {
+      const response = await request(app)
+        .post("/api/auth/login")
+        .set("Origin", TEST_ORIGIN)
+        .send({
+          email: testEmail,
+          password: "Incorrect-Password-2026!",
+        })
+        .expect(401);
+
+      expect(response.body.error).toBe(
+        "Invalid email or password",
+      );
+    });
+
+    it("authenticates a registered user and issues a session cookie", async () => {
+      const response = await request(app)
+        .post("/api/auth/login")
+        .set("Origin", TEST_ORIGIN)
+        .send({
+          email: testEmail,
+          password: testPassword,
+        })
+        .expect(200);
+
+      expect(response.body).toMatchObject({
+        message: "Login successful",
+        user: {
+          email: testEmail,
+          name: testName,
+        },
+      });
+
+      const cookies = response.headers["set-cookie"];
+
+      expect(cookies).toBeDefined();
+      expect(cookies).toHaveLength(1);
+      expect(cookies[0]).toContain("fieldsync_session=");
+      expect(cookies[0]).toContain("HttpOnly");
+      expect(cookies[0]).toContain("SameSite=Lax");
+
+      sessionCookie = cookies[0].split(";")[0];
+
+      const { prisma } = await import("../src/lib/prisma.js");
+
+      const user = await prisma.user.findUnique({
+        where: {
+          email: testEmail,
+        },
+        include: {
+          sessions: true,
+        },
+      });
+
+      expect(user).not.toBeNull();
+      expect(user!.sessions).toHaveLength(2);
+
+      const loginToken = sessionCookie.split("=")[1];
+
+      const loginSession = user!.sessions.find(
+        (session) =>
+          session.tokenHash === hashSessionToken(loginToken),
+      );
+
+      expect(loginSession).toBeDefined();
+      expect(loginSession!.revokedAt).toBeNull();
+    });
   });
 
   describe("GET /api/auth/me", () => {
@@ -149,6 +218,75 @@ describe("Authentication API", () => {
 
       expect(response.body).toEqual({
         error: "Authentication required",
+      });
+    });
+
+    it("returns the authenticated user and organisation memberships", async () => {
+      expect(sessionCookie).toBeDefined();
+
+      const response = await request(app)
+        .get("/api/auth/me")
+        .set("Cookie", sessionCookie!)
+        .expect(200);
+
+      expect(response.body.user).toMatchObject({
+        email: testEmail,
+        name: testName,
+      });
+
+      expect(response.body.user.memberships).toHaveLength(1);
+
+      expect(response.body.user.memberships[0]).toMatchObject({
+        role: "OWNER",
+        organisation: {
+          name: testOrganisation,
+        },
+      });
+    });
+  });
+
+  describe("POST /api/auth/logout", () => {
+    it("revokes the authenticated session and clears the cookie", async () => {
+      expect(sessionCookie).toBeDefined();
+
+      const response = await request(app)
+        .post("/api/auth/logout")
+        .set("Origin", TEST_ORIGIN)
+        .set("Cookie", sessionCookie!)
+        .expect(200);
+
+      expect(response.body.message).toBe("Logout successful");
+
+      const cookies = response.headers["set-cookie"];
+
+      expect(cookies).toBeDefined();
+      expect(cookies[0]).toContain("fieldsync_session=");
+      expect(cookies[0]).toMatch(/Max-Age=0/i);
+
+      const { prisma } = await import("../src/lib/prisma.js");
+
+      const loginToken = sessionCookie!.split("=")[1];
+
+      const session = await prisma.session.findUnique({
+        where: {
+          tokenHash: hashSessionToken(loginToken),
+        },
+      });
+
+      expect(session).not.toBeNull();
+      expect(session!.revokedAt).not.toBeNull();
+    });
+
+    it("rejects the revoked session on subsequent requests", async () => {
+      expect(sessionCookie).toBeDefined();
+
+      const response = await request(app)
+        .get("/api/auth/me")
+        .set("Cookie", sessionCookie!)
+        .expect(401);
+
+      expect(response.body).toEqual({
+        error: "Invalid or expired session",
       });
     });
   });
