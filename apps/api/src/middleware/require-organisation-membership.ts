@@ -5,6 +5,10 @@ import {
   MembershipRole,
   type MembershipStatus,
 } from "../generated/prisma/enums.js";
+import {
+  hasOrganisationPermission,
+  type OrganisationPermission,
+} from "../lib/organisation-permissions.js";
 import { prisma } from "../lib/prisma.js";
 
 export interface OrganisationMembership {
@@ -106,6 +110,40 @@ export function requireOrganisationRole(
     }
 
     if (!allowedRoles.includes(req.organisationMembership.role)) {
+      res.status(403).json({
+        error: "You do not have permission to perform this action",
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Restrict access using the central organisation permission policy.
+ */
+export function requireOrganisationPermission(
+  permission: OrganisationPermission,
+) {
+  return (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): void => {
+    if (!req.organisationMembership) {
+      res.status(403).json({
+        error: "Organisation membership is required",
+      });
+      return;
+    }
+
+    if (
+      !hasOrganisationPermission(
+        req.organisationMembership.role,
+        permission,
+      )
+    ) {
       res.status(403).json({
         error: "You do not have permission to perform this action",
       });
