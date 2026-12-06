@@ -7,13 +7,21 @@ import helmet from "helmet";
 
 import { requireTrustedOrigin } from "./middleware/require-trusted-origin.js";
 
-// Load environment variables before importing modules
-// that depend on them.
+// Select the environment file.
+const isTestEnvironment = process.env.NODE_ENV === "test";
+
 dotenv.config({
-  path: fileURLToPath(new URL("../../../.env.local", import.meta.url)),
+  path: fileURLToPath(
+    new URL(
+      isTestEnvironment
+        ? "../../../.env.test"
+        : "../../../.env.local",
+      import.meta.url,
+    ),
+  ),
 });
 
-// Import environment-dependent modules after dotenv.
+// Import environment-dependent modules after loading variables.
 const { prisma } = await import("./lib/prisma.js");
 const { default: authRoutes } = await import("./routes/auth.js");
 
