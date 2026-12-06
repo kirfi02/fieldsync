@@ -5,6 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/require-auth.js";
 import {
   requireOrganisationMembership,
+  requireOrganisationPermission,
 } from "../middleware/require-organisation-membership.js";
 
 const router = Router();
@@ -52,6 +53,61 @@ router.get("/", requireAuth, async (req, res) => {
     });
   }
 });
+
+// GET /api/organisations/:organisationId/members
+// Return organisation members to users with member-management permission.
+router.get(
+  "/:organisationId/members",
+  requireAuth,
+  requireOrganisationMembership,
+  requireOrganisationPermission("MANAGE_MEMBERS"),
+  async (req, res) => {
+    try {
+      const organisationId =
+        req.organisationMembership!.organisationId;
+
+      const memberships = await prisma.membership.findMany({
+        where: {
+          organisationId,
+        },
+        select: {
+          id: true,
+          role: true,
+          status: true,
+          createdAt: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: "asc",
+        },
+      });
+
+      res.status(200).json({
+        members: memberships.map((membership) => ({
+          membershipId: membership.id,
+          userId: membership.user.id,
+          name: membership.user.name,
+          email: membership.user.email,
+          role: membership.role,
+          status: membership.status,
+          joinedAt: membership.createdAt,
+        })),
+      });
+    } catch (error) {
+      console.error("Organisation member listing error:", error);
+
+      res.status(500).json({
+        error: "Unable to retrieve organisation members",
+      });
+    }
+  },
+);
 
 // GET /api/organisations/:organisationId
 // Return details only when the authenticated user has active membership.
