@@ -24,6 +24,9 @@ dotenv.config({
 // Import environment-dependent modules after loading variables.
 const { prisma } = await import("./lib/prisma.js");
 const { default: authRoutes } = await import("./routes/auth.js");
+const { default: organisationRoutes } = await import(
+  "./routes/organisations.js"
+);
 
 const app = express();
 
@@ -49,6 +52,9 @@ app.use(requireTrustedOrigin(WEB_ORIGIN));
 
 // Authentication routes
 app.use("/api/auth", authRoutes);
+
+// Organisation routes
+app.use("/api/organisations", organisationRoutes);
 
 // API health check
 app.get("/api/health", (_req, res) => {
