@@ -4,7 +4,10 @@ import request from "supertest";
 import { randomUUID } from "node:crypto";
 
 import { app } from "../src/app.js";
-import { hashSessionToken } from "../src/lib/security.js";
+import {
+  generateSessionToken,
+  hashSessionToken,
+} from "../src/lib/security.js";
 import { cleanupTestAccount } from "./helpers/test-database.js";
 
 const TEST_ORIGIN = "http://localhost:5173";
@@ -122,6 +125,21 @@ describe("Authentication API", () => {
 
       expect(organisation).not.toBeNull();
       expect(organisation!.name).toBe(testOrganisation);
+    });
+
+    it("rejects registration with an email that already exists", async () => {
+      const response = await request(app)
+        .post("/api/auth/register")
+        .set("Origin", TEST_ORIGIN)
+        .send({
+          name: testName,
+          email: testEmail,
+          password: testPassword,
+          organisationName: "Duplicate Test Organisation",
+        })
+        .expect(409);
+
+      expect(response.body.error).toBeDefined();
     });
   });
 
@@ -242,6 +260,87 @@ describe("Authentication API", () => {
           name: testOrganisation,
         },
       });
+    });
+
+    it("rejects an expired session", async () => {
+      const { prisma } = await import("../src/lib/prisma.js");
+
+      const user = await prisma.user.findUnique({
+        where: {
+          email: testEmail,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      expect(user).not.toBeNull();
+
+      const expiredToken = generateSessionToken();
+
+      await prisma.session.create({
+        data: {
+          userId: user!.id,
+          tokenHash: hashSessionToken(expiredToken),
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+
+      const response = await request(app)
+        .get("/api/auth/me")
+        .set("Cookie", `fieldsync_session=${expiredToken}`)
+        .expect(401);
+
+      expect(response.body).toEqual({
+        error: "Invalid or expired session",
+      });
+    });
+
+    it("rejects an authenticated session when the account is disabled", async () => {
+      expect(sessionCookie).toBeDefined();
+
+      const { prisma } = await import("../src/lib/prisma.js");
+
+      const user = await prisma.user.findUnique({
+        where: {
+          email: testEmail,
+        },
+        select: {
+          id: true,
+          disabledAt: true,
+        },
+      });
+
+      expect(user).not.toBeNull();
+
+      await prisma.user.update({
+        where: {
+          id: user!.id,
+        },
+        data: {
+          disabledAt: new Date(),
+        },
+      });
+
+      try {
+        const response = await request(app)
+          .get("/api/auth/me")
+          .set("Cookie", sessionCookie!)
+          .expect(401);
+
+        expect(response.body).toEqual({
+          error: "Invalid or expired session",
+        });
+      } finally {
+        await prisma.user.update({
+          where: {
+            id: user!.id,
+          },
+          data: {
+            disabledAt: user!.disabledAt,
+          },
+        });
+      }
     });
   });
 
